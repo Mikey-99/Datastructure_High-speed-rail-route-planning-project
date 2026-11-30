@@ -8,11 +8,13 @@ using namespace std;
 #define INF 0x3f3f3f3f
 
 int n;
+vector<bool> vis(N,false);
+vector<int> dis(N,INF);
 vector<vector<int>> g(N, vector<int>(N, INF));//g[1][2]表示从顶点1到顶点2路径的长度
 
 int dijkstra(int start,int end){
-    vector<bool> vis(N,false);
-    vector<int> dis(N,INF);
+    vis.assign(N,false);
+    dis.assign(N,INF);
     dis[start]=0;
     for(int i=0;i<n;i++){
         int temp=-1;
@@ -70,33 +72,54 @@ void Read_file(vector<vector<int>>& graph){
     fin.close();
 }
 
-void Planning(vector<vector<int>>& graph){
-    int start,end1,end2;
-    cout << "Please enter the starting vertex :";
-    cin >> start;
-    cout << "Please enter the destination1 vertex :";
-    cin >> end1;
-    cout << "Please enter the destination2 vertex :";
-    cin >> end2;
-    int dis1=dijkstra(start,end1);
-    int dis2=dijkstra(start,end2);
-    int min_dis=dis1<dis2?dis1:dis2;
-    int tag1,tag2;
-    if(min_dis==dis1){
-        tag1=end1;
-        tag2=end2;
+vector<bool> tag1(N,false);
+void Planning(vector<vector<int>>& graph,int start,int num,vector<int> &end){
+    vector<vector<int>> temp;
+    int sum=num;
+    if(sum==0)return;
+    
+    for(int i=1;i<=num;i++){
+        if(!tag1[i]){
+            temp.push_back({dijkstra(start,end[i]),end[i],i});
+        }
+        
     }
-    else{
-        tag1=end2;
-        tag2=end1;
+    int min_dis=INF;
+    int tag;
+    int tag_index;
+    for(vector<vector<int>>::iterator it=temp.begin(); it!=temp.end();++it){
+        if((*it)[0]<min_dis){
+            min_dis=(*it)[0];
+            tag=(*it)[1];
+            tag_index=(*it)[2];
+        }
     }
-    int distance=min_dis+dijkstra(tag1,tag2);
-    cout<<"The shortest distance from vertex " << start <<" to vertex " <<tag1
-    << " and then from " << tag1 << " to " << tag2 << " total distance is: " << distance << endl;
+    tag1[tag_index]=true;
+
+    if(min_dis == INF)
+    {
+        cout << "No reachable destination left!\n";
+        return;
+    }
+
+    cout << "The shortest path is from vertex " << start << " to vertex " << tag << " with distance " << min_dis << endl;
+    sum=sum-1;
+    Planning(graph,tag,num,end);
 }
 
 int main(){
     Read_file(g);
-    Planning(g);
+    int start;
+    cout << "Please enter the starting vertex: ";
+    cin >> start;
+    fill(tag1.begin(), tag1.end(), false);
+    int num=3;
+    vector<int> end(num+1); // Index 0 will not be used
+    for(int i=1;i<=num;i++){
+        cout << "Please enter the destination" << i << " vertex :";
+        cin >> end[i];
+    }
+    tag1[start]=true;
+    Planning(g, start,num,end);
     return 0;
 }
