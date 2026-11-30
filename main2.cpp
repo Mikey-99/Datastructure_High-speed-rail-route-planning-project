@@ -1,0 +1,80 @@
+#include <iostream>
+#include <cstring>
+#include <fstream>
+#include <vector>
+#include<cmath>
+using namespace std;
+#define N 101
+#define INF 0x3f3f3f3f
+
+int n;
+bool str[N];//已到顶点集
+int dis[N];//到此顶点的最短路径
+vector<vector<int>> g(N, vector<int>(N, INF));//g[1][2]表示从顶点1到顶点2路径的长度
+
+void dijkstra() {
+    memset(dis, INF, sizeof(dis));
+    memset(str, 0, sizeof(str));
+    dis[0] = 0;
+    for (int i = 0; i < n; i++) {
+        int temp = -1;
+        for (int j = 0; j < n; j++) {
+            if (!str[j] && (temp == -1 || dis[j] < dis[temp])) {
+                temp = j;
+            }
+        }
+        if (temp == -1)break;
+        for (int j = 0; j < n; j++) {
+            if (g[temp][j] != INF) {
+                dis[j] = min(dis[j], dis[temp] + g[temp][j]);
+            }
+        }
+        str[temp] = true;
+    }
+    for (int i = 0; i < n; i++) {
+        if (dis[i] == INF) {
+            cout << -1 << " ";
+        }
+        else {
+            cout << dis[i] << " ";
+        }
+    }
+
+
+}
+
+void Read_file(vector<vector<int>>& graph) {
+    fstream fin(R"(C:\Users\LENOVO\Desktop\test(1).txt)");
+    if (!fin) {
+        cout << "Failed to open file" << endl;
+        return;
+    }
+    int temp,p;
+    int sum = 0;
+    while (fin >> p) {
+        sum++;
+    }
+    n =sqrt(sum);
+    fin.clear();
+    fin.seekg(0);
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+            fin >> temp;
+            if (i == j) {
+                graph[i][j] = 0;
+            }
+            else if (temp != 0) {
+                graph[i][j] = temp;
+            }
+
+        }
+    }
+    fin.close();
+}
+
+
+int main() {
+    Read_file(g);
+    dijkstra();
+    return 0;
+}
