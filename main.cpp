@@ -113,12 +113,21 @@ int main(){
     cout << "Please enter the starting vertex: ";
     cin >> start;
     fill(tag1.begin(), tag1.end(), false);
-    int num=3;
+    /*int num=3;
     vector<int> end(num+1); // Index 0 will not be used
     for(int i=1;i<=num;i++){
         cout << "Please enter the destination" << i << " vertex :";
         cin >> end[i];
-    }
+    }*/
+   int x;
+   int num=0;
+   vector<int> end;
+   end.push_back(-1);
+   while(cin>>x){
+    if(x==-1)break;
+    num++;
+    end.push_back(x);
+   }
     tag1[start]=true;
     Planning(g, start,num,end);
     return 0;
