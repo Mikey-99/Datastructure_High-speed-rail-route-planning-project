@@ -261,7 +261,7 @@ int main() {
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
 #endif
-    if (!Read_Stations_file())
+    if (!Read_Stations_file() || ！Read_Edgs_file())
         return 0;
 
     Init_graph();//构造邻接矩阵
