@@ -386,7 +386,6 @@ void Planning(vector<vector<int>>& graph, int start, int num, vector<int>& end,i
         return;
     }
     tag1[tag] = true;   // 标记的是“顶点”，不是 end 数组的下标
-
     vector<int> best_path = getpath(start, tag, pre_save[best_pos]);
     // 只记录这一段，打印留到最后统一做
     Leg L;
@@ -394,9 +393,7 @@ void Planning(vector<vector<int>>& graph, int start, int num, vector<int>& end,i
     L.to    = tag;
     L.dpath = best_path;
     legs.push_back(L);
-
     sum_dis += min_dis;
-    Planning(graph, tag, num, end, sum_dis);
     Planning(graph, tag, num, end,sum_dis);   // 以当前终点为新起点继续
 }
 void Print_result() {
