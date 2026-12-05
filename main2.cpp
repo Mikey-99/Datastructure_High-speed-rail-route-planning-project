@@ -7,6 +7,8 @@
 #include<queue>
 #include<string>
 #include <iomanip>      //用来固定两位小数
+#include <cctype>
+#include <cstdlib>
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -23,12 +25,18 @@ vector<int> dis(N, INF);
 vector<vector<int>> g(N, vector<int>(N, INF));//定义边的邻接矩阵
 vector<vector<int>> Line;//定义线路的邻接矩阵
 vector<bool> tag1(N, false);
-unordered_map<string,int> mp;
+
+// ================= 站名哈希表：把三个文件串起来 =================
+// Station_names.txt 给出 名称 -> 编号；Stations.txt / Edges.txt 里的数据都按编号存放。
+// 有了这两张表，用户输入中文站名就能换成编号，再走原来的最短路。
+unordered_map<string,int> mp;                     // 中文全名 -> 站点编号
+unordered_map<string, vector<int>> shortIndex;    // 去掉“（…号线）”的短名 -> 若干编号
 
 struct Station
 {
     int id;//站点编号
     vector<int> line;//站点属于哪几个线路
+    string name;      // 新增：中文站名（来自 Station_names.txt）
 };
 
 struct Edge
@@ -180,6 +188,176 @@ bool Read_Edges_file(){
     
     return true;
 }
+
+// ================= 站名处理：把名称和编号用哈希表关联起来 =================
+// 去掉站名末尾的“（…号线）”，得到口语里的短名，例如：
+// 上海火车站（3/4号线） -> 上海火车站
+string BaseName(const string& s) {
+    size_t p = s.rfind("（");          // 全角左括号，UTF-8 下是 3 个字节
+    if (p != string::npos && p > 0) return s.substr(0, p);
+    return s;
+}
+
+// 用户可能用半角括号、多打空格，这里统一成和文件一致的写法
+string NormalizeName(string s) {
+    size_t p;
+    while ((p = s.find('(')) != string::npos) s.replace(p, 1, "（");
+    while ((p = s.find(')')) != string::npos) s.replace(p, 1, "）");
+    string t;
+    for (char c : s) {                 // 站名里不会有空格，直接全删
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+        t.push_back(c);
+    }
+    return t;
+}
+
+// 编号 -> 全名；万一没读到名字就退回“X号站”
+string FullName(int id) {
+    if (id >= 0 && id < (int)stations.size() && !stations[id].name.empty())
+        return stations[id].name;
+    return to_string(id) + "号站";
+}
+
+// 编号 -> 短名，用于换乘指引里紧凑地显示
+string ShortName(int id) { return BaseName(FullName(id)); }
+
+// 读 Station_names.txt：编号 \t 名称 \t 所属线路
+bool Read_Names_file()
+{
+    ifstream fin("Station_names.txt");
+    if (!fin)
+    {
+        cout << "站名文件打开失败，将只能输入站点编号。" << endl;
+        return false;
+    }
+
+    mp.clear();
+    shortIndex.clear();
+    for (auto& st : stations) st.name.clear();
+
+    string line;
+    int cnt = 0;
+    bool first = true;
+
+    while (getline(fin, line))
+    {
+        if (!line.empty() && line.back() == '\r') line.pop_back();   // 兼容 CRLF
+
+        if (first)                                                   // 去 BOM（如果有）
+        {
+            first = false;
+            if (line.size() >= 3 &&
+                (unsigned char)line[0] == 0xEF &&
+                (unsigned char)line[1] == 0xBB &&
+                (unsigned char)line[2] == 0xBF)
+                line.erase(0, 3);
+        }
+
+        if (line.empty()) continue;
+        if (line[0] < '0' || line[0] > '9') continue;                 // 跳过表头
+
+        size_t t1 = line.find('\t');
+        if (t1 == string::npos) continue;
+        size_t t2 = line.find('\t', t1 + 1);
+
+        int id = atoi(line.substr(0, t1).c_str());
+        string name = line.substr(t1 + 1,
+                                  t2 == string::npos ? string::npos : t2 - t1 - 1);
+
+        if (name.empty()) continue;
+        if (id < 0 || id >= (int)stations.size()) continue;
+
+        stations[id].name = name;             // 编号 -> 名称
+        mp[name] = id;                        // 名称 -> 编号（精确匹配）
+        shortIndex[BaseName(name)].push_back(id);   // 短名 -> 若干编号
+        cnt++;
+    }
+
+    fin.close();
+
+    if (cnt == 0)
+    {
+        cout << "站名文件里没有读到有效数据，将只能输入站点编号。" << endl;
+        return false;
+    }
+    return true;
+}
+
+// 只输了一部分名字时的兜底：返回所有以 key 开头的站点，例如“一大会址”
+vector<int> PrefixHits(const string& key)
+{
+    vector<int> hits;
+    for (int i = 0; i < (int)stations.size(); i++)
+    {
+        if (stations[i].name.empty()) continue;
+        if (stations[i].name.compare(0, key.size(), key) == 0)
+            hits.push_back(i);
+    }
+    return hits;
+}
+
+// 一个名字命中多个站点时，列出来让用户选序号
+int ChooseStation(const string& raw, const vector<int>& ids)
+{
+    if (ids.size() > 20)
+    {
+        cout << "“" << raw << "”匹配到 " << ids.size()
+             << " 个站点，请输入更完整的名称。" << endl;
+        return -1;
+    }
+
+    cout << "“" << raw << "”对应 " << ids.size() << " 个站点，请选择：" << endl;
+    for (size_t i = 0; i < ids.size(); i++)
+        cout << "  " << (i + 1) << ". " << FullName(ids[i])
+             << "（编号 " << ids[i] << "）" << endl;
+    cout << "请输入序号(1-" << ids.size() << ")：";
+
+    int c;
+    while (cin >> c)
+    {
+        if (c >= 1 && c <= (int)ids.size()) return ids[c - 1];
+        cout << "序号无效，请重新输入(1-" << ids.size() << ")：";
+    }
+    return -1;
+}
+
+// 把用户输入的一个词解析成站点编号；返回 -1 表示没找到
+int ResolveStation(const string& raw)
+{
+    string key = NormalizeName(raw);
+    if (key.empty()) return -1;
+
+    // 1) 允许直接输入编号，兼容原来的用法
+    bool numeric = true;
+    for (char c : key)
+        if (!isdigit((unsigned char)c)) { numeric = false; break; }
+
+    if (numeric)
+    {
+        int id = atoi(key.c_str());
+        return (id >= 0 && id < (int)stations.size()) ? id : -1;
+    }
+
+    // 2) 全名精确匹配（哈希表 O(1)）
+    auto it = mp.find(key);
+    if (it != mp.end()) return it->second;
+
+    // 3) 短名匹配，例如只输“上海火车站”
+    auto it2 = shortIndex.find(BaseName(key));
+    if (it2 != shortIndex.end())
+    {
+        const vector<int>& ids = it2->second;
+        if (ids.size() == 1) return ids[0];
+        return ChooseStation(raw, ids);          // 同名不同编号，让用户选
+    }
+
+    // 4) 前缀兜底，例如“一大会址” -> 一大会址·黄陂南路 / 一大会址·新天地
+    vector<int> hits = PrefixHits(key);
+    if (hits.empty()) return -1;
+    if (hits.size() == 1) return hits[0];
+    return ChooseStation(raw, hits);
+}
+
 //换乘路线
 void Print_path(vector<int>& path)
 {
@@ -201,7 +379,7 @@ void Print_path(vector<int>& path)
     int last_line = Line[path[0]][path[1]];
 
     cout << "乘坐" << last_line << "号线：";
-    cout << path[0];
+    cout << FullName(path[0]);
 
     // 遍历路径上的每一条边
     for (int i = 0; i < path.size() - 1; i++)
@@ -219,16 +397,16 @@ void Print_path(vector<int>& path)
 
             cout << endl;
 
-            cout << "在" << u << "号站换乘"
+            cout << "在" << FullName(u) << "换乘"
                  << current_line << "号线" << endl;
 
             cout << "乘坐" << current_line << "号线：";
-            cout << u;
+            cout << FullName(u);
 
             last_line = current_line;
         }
 
-        cout << " -> " << v;
+        cout << " -> " << FullName(v);
     }
 
     cout << endl;
@@ -255,7 +433,7 @@ int PathTransfers(const vector<int>& path) {
 double PathTime(const vector<int>& path) {
     return rideTime(PathDistance(path)) + TRANSFER_MIN * PathTransfers(path);
 }
-// 生成换乘指引：坐X号线到Y号站换Z号线
+// 生成换乘指引：坐X号线到某站换Z号线
 string TransferGuide(const vector<int>& path) {
     if (path.size() < 2) return "无需乘车";
 
@@ -267,7 +445,7 @@ string TransferGuide(const vector<int>& path) {
     for (size_t i = 1; i + 1 < path.size(); i++) {
         int cur = Line[path[i]][path[i + 1]];
         if (cur != last) {                       // 线路变了 = 要换乘
-            s += "到" + to_string(path[i]) + "号站换" + to_string(cur) + "号线  ";
+            s += "到" + ShortName(path[i]) + "换" + to_string(cur) + "号线  ";
             last = cur;
             any = true;
         }
@@ -275,7 +453,13 @@ string TransferGuide(const vector<int>& path) {
     if (!any) s += "直达";                       // 全程同一条线
     return s;
 }
-
+// 上海地铁票价：0-6 公里 3 元；6 公里以上每 10 公里加 1 元，不足 10 公里按 10 公里计
+// 距离单位是“百米”：6 km = 60，10 km = 100
+int MetroFare(int dist) {
+    if (dist <= 0)   return 0;
+    if (dist <= 60)  return 3;                      // 起步价
+    return 3 + (dist - 60 + 99) / 100;              // 向上取整
+}
 // ---------- 时间最短路：状态 = (站点, 当前线路) ----------
 // 返回最短用时(分钟)，path 存站点序列，transfers 换乘次数；不可达返回 -1
 double TimeDijkstra(int start, int end, vector<int>& path, int& transfers) {
@@ -333,7 +517,6 @@ double TimeDijkstra(int start, int end, vector<int>& path, int& transfers) {
     if (bestL == -1) return -1;
 
     // 回溯站点序列
-        // 回溯站点序列
     vector<int> rev;
     int u = end, l = bestL;
     while (u != start) {
@@ -408,12 +591,12 @@ void Print_result() {
         int d = PathDistance(L.dpath);
         double t = PathTime(L.dpath);
         int k = PathTransfers(L.dpath);
-        cout << L.from << " -> " << L.to
+        cout << FullName(L.from) << " -> " << FullName(L.to)
              << "   路程 " << d/10.0 << "千米   用时 " << t << " 分钟   换乘 " << k << " 次   "<< TransferGuide(L.dpath)<<endl;
         tdis += d; ttime += t; ttf += k;
     }
     cout << "----------------------------------\n";
-    cout << "合计   路程 " << tdis/10.0 << "千米   用时 " << ttime << " 分钟   换乘 " << ttf << " 次"<<endl;
+    cout << "合计   路程 " << tdis/10.0 << "千米   用时 " << ttime<< " 分钟   换乘 " << ttf << " 次   票价 " << MetroFare(tdis) << " 元" << endl;
     // ---------- 方案二：时间最短 ----------
     cout << "\n========== 时间最短方案 ==========\n";
     int tdis2 = 0, ttf2 = 0;
@@ -423,32 +606,50 @@ void Print_result() {
         int k = 0;
         double t = TimeDijkstra(L.from, L.to, tpath, k);
         int d = PathDistance(tpath);
-        cout << L.from << " -> " << L.to
+        cout << FullName(L.from) << " -> " << FullName(L.to)
              << "   路程 " << d/10.0 << "千米   用时 " << t << " 分钟   换乘 " << k << " 次   "<< "   " << TransferGuide(tpath)<<endl;
         tdis2 += d; ttime2 += t; ttf2 += k;
     }
     cout << "----------------------------------\n";
-    cout << "合计   路程 " << tdis2/10.0 << "千米   用时 " << ttime2 << " 分钟   换乘 " << ttf2 << " 次"<<endl;
+    cout << "合计   路程 " << tdis2/10.0 << "千米   用时 " << ttime2<< " 分钟   换乘 " << ttf2 << " 次   票价 " << MetroFare(tdis2) << " 元" << endl;
 }
 int main(){
     #ifdef _WIN32
-        SetConsoleOutputCP(CP_UTF8);
+        SetConsoleCP(CP_UTF8);        // 控制台按 UTF-8 读入中文
+        SetConsoleOutputCP(CP_UTF8);  // 控制台按 UTF-8 输出中文
     #endif
         if (!Read_Stations_file()||!Read_Edges_file())
             return 0;
+    Read_Names_file();                // 建 名称<->编号 的哈希表（失败也不影响用编号）
     Init_graph();//构造邻接矩阵
     Init_time_graph();
-    int start;  
-    cout << "请输入起点顶点: ";
-    if (!(cin >> start)) return 0;
+
+    string startToken;
+    cout << "请输入起点站名（也可直接输入站点编号）: ";
+    if (!(cin >> startToken)) return 0;
+
+    int start = ResolveStation(startToken);
+    if (start < 0) {
+        cout << "没有找到站点：“" << startToken << "”" << endl;
+        return 0;
+    }
+    cout << "起点：" << FullName(start) << "（编号 " << start << "）" << endl;
+
     fill(tag1.begin(), tag1.end(), false);
-    cout << "请输入各个终点(以 -1 结束): ";
-    int x, num = 0;
+
+    cout << "请输入各个终点站名（空格分隔，以 -1 结束）: ";
+    int num = 0;
     vector<int> end;
     end.push_back(-1);
-    while (cin >> x && x != -1) {
+    string tok;
+    while (cin >> tok && tok != "-1") {
+        int id = ResolveStation(tok);
+        if (id < 0) {
+            cout << "没有找到站点：“" << tok << "”，已跳过" << endl;
+            continue;
+        }
         num++;
-        end.push_back(x);
+        end.push_back(id);
     }
     if (num == 0) {
         cout << "没有输入终点。" << endl;
